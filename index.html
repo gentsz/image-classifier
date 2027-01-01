@@ -350,27 +350,55 @@ var CN_MAP = {
     throw new Error("模型库加载失败");
   }
 
-  /* ---------- 并发探测各下载源，按响应快慢排序 ---------- */
-  function pickSources() {
-    var probes = MODEL_SOURCES.map(function (src) {
-      var t0 = performance.now();
+  /* ---------- 实测各源真实下载速度（试跑 160KB 分片），按速度从快到慢排序 ---------- */
+  function measureSpeed(src) {
+    return new Promise(function (resolve) {
+      var t0 = performance.now(), got = 0, LIMIT = 163840, done = false;
       var ctrl = ("AbortController" in window) ? new AbortController() : null;
-      var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 6000);
-      var opt = { cache: "no-store" };
+      var opt = { cache: "no-store", headers: { Range: "bytes=0-163839" } };
       if (ctrl) opt.signal = ctrl.signal;
-      return fetch(src.base + "model.json", opt)
-        .then(function (r) {
-          if (!r.ok) throw new Error(r.status);
-          return r.json().then(function (meta) {
-            clearTimeout(timer);
-            return { src: src, ms: performance.now() - t0, meta: meta };
+
+      function finish() {
+        if (done) return;
+        done = true;
+        var sec = Math.max((performance.now() - t0) / 1000, 0.05);
+        resolve(got > 8192 ? { src: src, kbps: got / sec / 1024 } : null);
+      }
+      var timer = setTimeout(function () {
+        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+        finish();
+      }, 5000);
+
+      fetch(src.base + "group1-shard1of4", opt).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        if (!r.body || !r.body.getReader) {
+          return r.arrayBuffer().then(function (b) {
+            got = b.byteLength; clearTimeout(timer); finish();
           });
-        })
-        .catch(function () { clearTimeout(timer); return null; });
+        }
+        var reader = r.body.getReader();
+        function pump() {
+          return reader.read().then(function (c) {
+            if (done) return;
+            if (c.done) { clearTimeout(timer); finish(); return; }
+            got += c.value.length;
+            if (got >= LIMIT) {
+              clearTimeout(timer);
+              try { reader.cancel(); } catch (e) {}
+              finish(); return;
+            }
+            return pump();
+          });
+        }
+        return pump();
+      }).catch(function () { clearTimeout(timer); finish(); });
     });
-    return Promise.all(probes).then(function (list) {
+  }
+
+  function pickSources() {
+    return Promise.all(MODEL_SOURCES.map(measureSpeed)).then(function (list) {
       var ok = list.filter(Boolean);
-      ok.sort(function (a, b) { return a.ms - b.ms; });
+      ok.sort(function (a, b) { return b.kbps - a.kbps; });
       return ok;
     });
   }
@@ -432,14 +460,18 @@ var CN_MAP = {
         showPrep("正在加载识别引擎…", null, "正在获取 TensorFlow.js 运行库");
         await ensureLibs();
 
-        showPrep("正在选择最快的下载源…", null, "同时测一下几个镜像节点，谁快用谁");
+        showPrep("正在实测哪个节点下载最快…", null, "几个镜像各试下 160KB，谁快用谁（最多 5 秒）");
         var cands = await pickSources();
         if (!cands.length) throw new Error("所有下载源都连不上");
 
         for (var i = 0; i < cands.length; i++) {
           var cand = cands[i];
           try {
-            showPrep("正在下载模型…", 0, "来源：" + cand.src.name + " · 首次约 14 MB，下载后会缓存");
+            var metaResp = await fetch(cand.src.base + "model.json", { cache: "force-cache" });
+            if (!metaResp.ok) throw new Error("model.json " + metaResp.status);
+            cand.meta = await metaResp.json();
+            var kbps = Math.round(cand.kbps);
+            showPrep("正在下载模型…", 0, "来源：" + cand.src.name + "（实测 " + kbps + " KB/s）· 首次约 14 MB，下载后会缓存");
             var bytes = await preloadWeights(cand, function (loaded, total, started) {
               var pct = Math.min(99, Math.round(loaded / total * 100));
               var sec = (Date.now() - started) / 1000;
