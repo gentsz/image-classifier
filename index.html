@@ -1,140 +1,433 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QuantScope ETF 看板</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="assets/style.css?v=21">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>看图识物 · 浏览器本地图像识别</title>
+<meta name="description" content="上传一张图片，浏览器本地运行神经网络模型，判断图片里最可能是什么。图片不上传服务器。" />
+<style>
+  :root{
+    --bg:#f4f7fb;
+    --card:#ffffff;
+    --ink:#16202e;
+    --sub:#65718a;
+    --line:#e4eaf3;
+    --brand:#3b6cf6;
+    --brand-2:#8a5cf6;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:
+      radial-gradient(900px 500px at 10% -10%, #dfe9ff 0%, rgba(223,233,255,0) 60%),
+      radial-gradient(800px 480px at 100% 0%, #efe4ff 0%, rgba(239,228,255,0) 55%),
+      var(--bg);
+    color:var(--ink);
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:960px;margin:0 auto;padding:40px 18px 64px}
+  header{margin-bottom:26px}
+  h1{font-size:30px;line-height:1.25;margin:0 0 10px;letter-spacing:-.5px}
+  h1 em{
+    font-style:normal;
+    background:linear-gradient(90deg,var(--brand),var(--brand-2));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .lead{margin:0;color:var(--sub);font-size:15px;line-height:1.75;max-width:64ch}
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:20px;
+    padding:24px;box-shadow:0 18px 44px rgba(22,32,46,.07);
+  }
+  .drop{
+    display:block;border:2px dashed #b8cdf8;border-radius:16px;
+    background:#f8fbff;padding:40px 20px;text-align:center;cursor:pointer;
+    transition:border-color .18s,background .18s;
+  }
+  .drop:hover,.drop.over{border-color:var(--brand);background:#eef4ff}
+  .drop .ico{font-size:40px;line-height:1;margin-bottom:12px}
+  .drop .t{font-weight:700;font-size:17px;margin-bottom:6px}
+  .drop .s{color:var(--sub);font-size:13.5px}
+  input[type=file]{display:none}
+  .status{
+    display:none;margin-top:16px;padding:12px 14px;border-radius:12px;
+    background:#eef2f8;color:#3b475a;font-size:14px;line-height:1.6;
+  }
+  .status.show{display:flex;align-items:center;gap:10px}
+  .status.err{background:#fff1f0;color:#a4262c}
+  .dot{
+    width:8px;height:8px;border-radius:50%;background:var(--brand);flex:none;
+    animation:pulse 1.1s ease-in-out infinite;
+  }
+  @keyframes pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1.15)}}
+  .grid{display:none;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;margin-top:22px}
+  .grid.show{display:grid}
+  .stage{
+    display:flex;align-items:center;justify-content:center;
+    background:#f7f9fc;border:1px solid var(--line);border-radius:16px;
+    min-height:280px;overflow:hidden;
+  }
+  .stage img{display:none;max-width:100%;max-height:440px;object-fit:contain}
+  .verdict{
+    padding:16px 18px;border-radius:16px;
+    background:linear-gradient(135deg,#eef4ff,#f4eeff);
+    border:1px solid #d6e2ff;margin-bottom:18px;
+  }
+  .verdict .k{font-size:12.5px;color:var(--sub);margin-bottom:5px;letter-spacing:.4px}
+  .verdict .v{font-size:22px;font-weight:800;line-height:1.35;word-break:break-word}
+  .verdict .v small{display:block;font-size:13px;font-weight:500;color:#5a6880;margin-top:5px}
+  .warn{
+    margin-top:10px;font-size:12.5px;color:#8a5a00;background:#fff8e6;
+    border:1px solid #ffe6a8;border-radius:10px;padding:8px 10px;line-height:1.55;
+  }
+  .list-title{font-size:15px;font-weight:700;margin:0 0 12px}
+  .row{margin-bottom:13px}
+  .row .top{display:flex;justify-content:space-between;gap:12px;font-size:13.5px;margin-bottom:6px}
+  .row .name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .name i{font-style:normal;color:#8794ab;font-weight:400;margin-left:6px}
+  .row .pct{color:var(--brand);font-variant-numeric:tabular-nums;flex:none}
+  .bar{height:9px;background:#e9eef7;border-radius:999px;overflow:hidden}
+  .bar>i{
+    display:block;height:100%;width:0;border-radius:999px;
+    background:linear-gradient(90deg,#5b8cff,#9a6bff);
+    transition:width .55s cubic-bezier(.22,.8,.3,1);
+  }
+  .again{
+    margin-top:14px;width:100%;border:1px solid var(--line);background:#fff;
+    color:var(--ink);padding:11px 16px;border-radius:12px;font-size:14px;
+    font-weight:600;cursor:pointer;transition:.15s;
+  }
+  .again:hover{border-color:#b8cdf8;background:#f7faff}
+  footer{margin-top:22px;color:#8590a6;font-size:12.5px;line-height:1.8}
+  footer b{color:#65718a;font-weight:600}
+  @media (max-width:760px){
+    .wrap{padding:26px 14px 48px}
+    h1{font-size:24px}
+    .card{padding:16px;border-radius:16px}
+    .drop{padding:30px 14px}
+    .grid{grid-template-columns:1fr;gap:16px}
+    .stage{min-height:200px}
+    .verdict .v{font-size:19px}
+  }
+</style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <h1>QuantScope ETF 看板</h1>
-      <p>15 只纳指、纳指科技与标普 QDII ETF 走势对比 · 主图为区间归一价格（起点 = 100）</p>
-    </div>
-    <div class="top-actions">
-      <button id="refreshBtn" class="secondary">刷新行情</button>
-    </div>
+<div class="wrap">
+  <header>
+    <h1>看图识物 · <em>浏览器本地图像识别</em></h1>
+    <p class="lead">
+      上传或拖入一张图片，页面会用神经网络模型判断它最可能是什么。
+      整个过程都在你的浏览器里完成，图片不会上传到任何服务器。
+    </p>
   </header>
 
-  <main>
-    <section id="indexStrip" class="index-strip"></section>
-    <section class="toolbar">
-      <div id="groupChips" class="chips">
-        <button class="chip active" data-group="all">全部</button>
-        <button class="chip" data-group="纳指100">纳斯达克100</button>
-        <button class="chip" data-group="纳指科技">纳指科技</button>
-        <button class="chip" data-group="标普500">标普500 / 美国50</button>
-      </div>
-    </section>
+  <div class="card">
+    <label class="drop" id="drop" for="file">
+      <div class="ico">📷</div>
+      <div class="t">点击选择图片，或直接把图片拖进来</div>
+      <div class="s">支持 JPG / PNG / WebP 等常见格式</div>
+    </label>
+    <input id="file" type="file" accept="image/*" />
 
-    <section id="status" class="status">正在加载公开行情与历史走势……</section>
-    <section id="metrics" class="metrics hidden-section"></section>
+    <div class="status" id="status"><span class="dot"></span><span id="statusText"></span></div>
 
-    <section class="panel simple-premium-panel">
-      <div class="panel-title">
-        <div>
-          <h2>纳指标普 ETF 溢价一览</h2>
-          <span class="sub-title">按 IOPV 溢价率从高到低排序；规模来自公开行情，费率为静态参考资料</span>
+    <div class="grid" id="grid">
+      <div class="stage"><img id="preview" alt="待识别的图片" /></div>
+      <div>
+        <div class="verdict">
+          <div class="k">最可能是</div>
+          <div class="v" id="topName">—</div>
+          <div id="warnBox"></div>
         </div>
+        <p class="list-title">前五名预测</p>
+        <div id="rows"></div>
+        <button class="again" id="again" type="button">换一张图片</button>
       </div>
-      <div class="table-wrap simple-table">
-        <table>
-          <thead>
-            <tr>
-              <th>名称</th><th>今日涨幅</th><th>最新净值</th><th>溢价</th><th>规模</th><th>费率</th>
-            </tr>
-          </thead>
-          <tbody id="premiumRows"></tbody>
-        </table>
-      </div>
-    </section>
+    </div>
 
-    <details class="extra-panel">
-      <summary>价格走势、排行与周期收益图表</summary>
-      <section class="dashboard-grid">
-        <section class="panel main-chart">
-          <div class="panel-title">
-            <div>
-              <h2>归一价格走势主图</h2>
-              <span class="sub-title">同一起点观察区间强弱；点击右侧列表或图例可单独高亮</span>
-            </div>
-            <span id="chartMeta" class="meta"></span>
-          </div>
-          <div id="priceLegend" class="legend"></div>
-          <svg id="priceChart" viewBox="0 0 960 430" role="img" aria-label="ETF 归一价格走势图"></svg>
-        </section>
+    <footer>
+      <b>说明：</b>模型为 MobileNet（ImageNet 1000 类），擅长常见动物、食物、车辆、家具、日用品等；
+      遇到专业设备、自家产品、模糊或遮挡严重的小众物品时，结果可能不准。<br />
+      类别名来自模型原始输出（英文），页面给常见类别配了中文注释。首次打开需联网加载模型文件（约 10–20 MB），之后可重复使用。
+    </footer>
+  </div>
+</div>
 
-        <aside class="panel rank-panel">
-          <div class="panel-title">
-            <h2>区间走势排行</h2>
-            <span class="sub-title">按区间归一收益排序</span>
-          </div>
-          <ol id="rankList" class="rank-list"></ol>
-        </aside>
-      </section>
+<script>
+/* ===== 常见类别中文注释（未收录的类别直接显示英文原名） ===== */
+var CN_MAP = {
+  "tabby":"虎斑猫","tiger cat":"狸花猫","egyptian cat":"埃及猫","persian cat":"波斯猫",
+  "siamese cat":"暹罗猫","lynx":"猞猁","chihuahua":"吉娃娃","maltese dog":"马尔济斯犬",
+  "pekinese":"京巴犬","shih-tzu":"西施犬","beagle":"比格犬","bloodhound":"寻血猎犬",
+  "golden retriever":"金毛寻回犬","labrador retriever":"拉布拉多","german shepherd":"德国牧羊犬",
+  "rottweiler":"罗威纳犬","doberman":"杜宾犬","pug":"巴哥犬","french bulldog":"法国斗牛犬",
+  "boxer":"拳师犬","siberian husky":"哈士奇","pomeranian":"博美犬","chow":"松狮犬",
+  "standard poodle":"标准贵宾犬","toy poodle":"玩具贵宾犬","great dane":"大丹犬",
+  "saint bernard":"圣伯纳犬","dalmatian":"斑点狗","cocker spaniel":"可卡犬",
+  "border collie":"边境牧羊犬","collie":"牧羊犬","samoyed":"萨摩耶",
+  "great pyrenees":"大白熊犬","newfoundland":"纽芬兰犬","bull mastiff":"斗牛獒",
+  "tibetan mastiff":"藏獒","dingo":"澳洲野犬","coyote":"郊狼","timber wolf":"灰狼",
+  "hen":"母鸡","rooster":"公鸡","ostrich":"鸵鸟","goldfinch":"金翅雀","robin":"知更鸟",
+  "jay":"松鸦","magpie":"喜鹊","bald eagle":"白头海雕","vulture":"秃鹫",
+  "great grey owl":"乌林鸮","peacock":"孔雀","parrot":"鹦鹉","penguin":"企鹅",
+  "king penguin":"王企鹅","flamingo":"火烈鸟","pelican":"鹈鹕",
+  "bullfrog":"牛蛙","tree frog":"树蛙","axolotl":"美西螈","box turtle":"箱龟",
+  "terrapin":"水龟","leatherback turtle":"棱皮龟","loggerhead":"赤蠵龟",
+  "komodo dragon":"科莫多巨蜥","american alligator":"美洲鳄","african crocodile":"非洲鳄",
+  "boa constrictor":"红尾蚺","indian cobra":"印度眼镜蛇","green mamba":"绿曼巴蛇",
+  "horned viper":"角蝰","rattlesnake":"响尾蛇",
+  "goldfish":"金鱼","great white shark":"大白鲨","tiger shark":"虎鲨","hammerhead":"锤头鲨",
+  "barracouta":"蛇鲭","stingray":"黄貂鱼","lobster":"龙虾","crayfish":"小龙虾",
+  "crab":"螃蟹","hermit crab":"寄居蟹","king crab":"帝王蟹","jellyfish":"水母",
+  "starfish":"海星","sea urchin":"海胆","corn":"玉米","broccoli":"西兰花",
+  "cauliflower":"花椰菜","cucumber":"黄瓜","bell pepper":"甜椒","mushroom":"蘑菇",
+  "banana":"香蕉","orange":"橙子","lemon":"柠檬","fig":"无花果","pineapple":"菠萝",
+  "strawberry":"草莓","pomegranate":"石榴","granny smith":"青苹果","acorn":"橡果",
+  "pizza":"披萨","hot dog":"热狗","hamburger":"汉堡","bagel":"贝果","pretzel":"椒盐卷饼",
+  "cheeseburger":"芝士汉堡","burrito":"墨西哥卷饼","espresso":"浓缩咖啡",
+  "cup":"杯子","coffee mug":"马克杯","beer bottle":"啤酒瓶","beer glass":"啤酒杯",
+  "wine bottle":"葡萄酒瓶","red wine":"红酒","water bottle":"水瓶","pop bottle":"汽水瓶",
+  "sports car":"跑车","convertible":"敞篷车","limousine":"加长轿车","minivan":"小型厢式车",
+  "jeep":"吉普车","pickup":"皮卡","tow truck":"拖车","fire engine":"消防车",
+  "ambulance":"救护车","police van":"警车","garbage truck":"垃圾车","moving van":"搬家货车",
+  "trailer truck":"半挂卡车","school bus":"校车","minibus":"小型巴士","trolleybus":"无轨电车",
+  "cab":"出租车","moped":"轻便摩托","motor scooter":"踏板摩托","mountain bike":"山地车",
+  "unicycle":"独轮车","airliner":"客机","warplane":"战机","helicopter":"直升机",
+  "space shuttle":"航天飞机","steam locomotive":"蒸汽机车","freight car":"货车车厢",
+  "speedboat":"快艇","gondola":"贡多拉","lifeboat":"救生艇","submarine":"潜艇","yawl":"帆船",
+  "laptop":"笔记本电脑","desktop computer":"台式电脑","computer keyboard":"键盘",
+  "monitor":"显示器","screen":"屏幕","mouse":"鼠标","cellular telephone":"手机",
+  "ipod":"播放器","remote control":"遥控器","joystick":"游戏手柄","hard disc":"硬盘",
+  "modem":"调制解调器","printer":"打印机","photocopier":"复印机","scanner":"扫描仪",
+  "digital clock":"电子钟","digital watch":"电子表","stopwatch":"秒表",
+  "camera":"相机","reflex camera":"单反相机","lens cap":"镜头盖",
+  "television":"电视机","radio":"收音机","loudspeaker":"音箱","microphone":"麦克风",
+  "headphone":"头戴耳机","electric fan":"电风扇","air conditioner":"空调",
+  "refrigerator":"冰箱","dishwasher":"洗碗机","microwave":"微波炉","toaster":"烤面包机",
+  "waffle iron":"华夫饼机","coffee maker":"咖啡机","electric kettle":"电水壶",
+  "space heater":"取暖器","stove":"炉灶","oven":"烤箱","vacuum":"吸尘器",
+  "iron":"熨斗","sewing machine":"缝纫机","scale":"体重秤",
+  "desk":"书桌","dining table":"餐桌","folding chair":"折叠椅","rocking chair":"摇椅",
+  "barber chair":"理发椅","throne":"宝座","couch":"沙发","studio couch":"沙发床",
+  "wardrobe":"衣柜","chest":"柜子","chiffonier":"五斗柜","bookcase":"书架",
+  "crib":"婴儿床","cradle":"摇篮","bassinet":"婴儿提篮",
+  "plate":"盘子","bowl":"碗","soup bowl":"汤碗","mixing bowl":"搅拌碗",
+  "water jug":"水壶","pitcher":"水罐","vase":"花瓶","flowerpot":"花盆",
+  "candle":"蜡烛","table lamp":"台灯","lampshade":"灯罩","chandelier":"吊灯",
+  "wall clock":"挂钟","analog clock":"指针钟","hourglass":"沙漏","sundial":"日晷",
+  "bathtub":"浴缸","shower curtain":"浴帘","toilet seat":"马桶圈","washbasin":"洗手盆",
+  "broom":"扫帚","mop":"拖把","bucket":"水桶","paper towel":"纸巾",
+  "soap dispenser":"洗手液瓶","toothbrush":"牙刷","hair spray":"喷雾","lotion":"乳液",
+  "sunscreen":"防晒霜","perfume":"香水","sunglass":"太阳镜","jersey":"球衣",
+  "sweatshirt":"卫衣","cardigan":"开衫","suit":"西装","lab coat":"白大褂",
+  "trench coat":"风衣","jean":"牛仔裤","miniskirt":"短裙","sarong":"纱笼",
+  "bikini":"比基尼","swimming trunks":"游泳裤","brassiere":"文胸","sock":"袜子",
+  "running shoe":"跑鞋","sandal":"凉鞋","clog":"木屐","cowboy boot":"牛仔靴",
+  "backpack":"双肩包","purse":"手提包","wallet":"钱包","plastic bag":"塑料袋",
+  "umbrella":"雨伞","handkerchief":"手帕","bib":"围兜","diaper":"尿布",
+  "crutch":"拐杖","band aid":"创可贴","stethoscope":"听诊器","syringe":"注射器",
+  "gasmask":"防毒面具","oxygen mask":"氧气面罩","safety pin":"安全别针",
+  "bottlecap":"瓶盖","can opener":"开罐器","corkscrew":"开瓶器","frying pan":"煎锅",
+  "wok":"炒锅","caldron":"大锅","teapot":"茶壶","coffeepot":"咖啡壶",
+  "wooden spoon":"木勺","ladle":"汤勺","spatula":"锅铲","whisk":"打蛋器",
+  "mortar":"研钵","salt shaker":"盐罐","tray":"托盘","napkin":"餐巾",
+  "tablecloth":"桌布","doormat":"门垫","quilt":"被子","pillow":"枕头",
+  "sleeping bag":"睡袋","mosquito net":"蚊帐",
+  "balloon":"气球","football helmet":"橄榄球头盔","rugby ball":"橄榄球",
+  "soccer ball":"足球","basketball":"篮球","volleyball":"排球","tennis ball":"网球",
+  "ping-pong ball":"乒乓球","golf ball":"高尔夫球","puck":"冰球","racket":"球拍",
+  "dumbbell":"哑铃","barbell":"杠铃","punching bag":"沙袋","balance beam":"平衡木",
+  "skateboard":"滑板","kite":"风筝","mountain tent":"帐篷","paddle":"船桨",
+  "drum":"鼓","guitar":"吉他","acoustic guitar":"木吉他","electric guitar":"电吉他",
+  "violin":"小提琴","cello":"大提琴","banjo":"五弦琴","harmonica":"口琴",
+  "flute":"长笛","sax":"萨克斯","trumpet":"小号","trombone":"长号",
+  "accordion":"手风琴","grand piano":"三角钢琴","organ":"管风琴","bell":"铃铛",
+  "bookshop":"书店","library":"图书馆","bakery":"面包店","barbershop":"理发店",
+  "butcher shop":"肉店","confectionery":"糖果店","grocery store":"杂货店",
+  "restaurant":"餐厅","cinema":"电影院","church":"教堂","castle":"城堡",
+  "lighthouse":"灯塔","barn":"谷仓","greenhouse":"温室","boathouse":"船屋",
+  "mosque":"清真寺","monastery":"修道院","stupa":"佛塔","palace":"宫殿",
+  "street sign":"路牌","traffic light":"红绿灯","mailbox":"邮筒",
+  "fountain":"喷泉","park bench":"公园长椅","swing":"秋千","slide":"滑梯",
+  "flagpole":"旗杆","birdhouse":"鸟屋","hay":"草垛","chain":"链条","hook":"挂钩",
+  "nail":"钉子","screw":"螺丝","hammer":"锤子","screwdriver":"螺丝刀","wrench":"扳手",
+  "plunger":"皮搋子","power drill":"电钻","lawn mower":"割草机","chain saw":"链锯",
+  "shovel":"铲子","plow":"犁","harrow":"耙","lighter":"打火机","matchstick":"火柴",
+  "ashcan":"垃圾桶","carton":"纸箱","crate":"板条箱","envelope":"信封",
+  "binder":"文件夹","comic book":"漫画书","menu":"菜单","packet":"包装袋",
+  "piggy bank":"存钱罐","ballpoint":"圆珠笔","quill":"羽毛笔",
+  "monkey":"猴子","gorilla":"大猩猩","chimpanzee":"黑猩猩","orangutan":"猩猩",
+  "gibbon":"长臂猿","baboon":"狒狒","macaque":"猕猴","langur":"长尾猴",
+  "proboscis monkey":"长鼻猴","squirrel monkey":"松鼠猴","spider monkey":"蜘蛛猴",
+  "capuchin":"卷尾猴","elephant":"大象","african elephant":"非洲象",
+  "indian elephant":"印度象","zebra":"斑马","giraffe":"长颈鹿","camel":"骆驼",
+  "hippopotamus":"河马","rhinoceros":"犀牛","leopard":"豹","snow leopard":"雪豹",
+  "jaguar":"美洲豹","lion":"狮子","tiger":"老虎","cheetah":"猎豹",
+  "brown bear":"棕熊","american black bear":"美洲黑熊","ice bear":"北极熊",
+  "sloth bear":"懒熊","giant panda":"大熊猫","koala":"考拉","wombat":"袋熊",
+  "kangaroo":"袋鼠","rabbit":"兔子","hare":"野兔","squirrel":"松鼠","beaver":"海狸",
+  "porcupine":"豪猪","hedgehog":"刺猬","fox":"狐狸","red fox":"赤狐",
+  "arctic fox":"北极狐","grey fox":"灰狐","badger":"獾","otter":"水獭",
+  "skunk":"臭鼬","weasel":"鼬","mink":"水貂","meerkat":"狐獴","mongoose":"獴",
+  "hamster":"仓鼠","guinea pig":"豚鼠","mole":"鼹鼠","bat":"蝙蝠","deer":"鹿",
+  "elk":"麋鹿","moose":"驼鹿","ibex":"野山羊","impala":"黑斑羚","gazelle":"瞪羚",
+  "arabian camel":"阿拉伯骆驼","llama":"羊驼","ox":"公牛","water buffalo":"水牛",
+  "bison":"野牛","ram":"公羊","sheep":"绵羊","goat":"山羊","pig":"猪",
+  "warthog":"疣猪","wild boar":"野猪","horse":"马","sorrel":"栗色马",
+  "donkey":"驴","mule":"骡","sea lion":"海狮","seal":"海豹","dugong":"儒艮",
+  "killer whale":"虎鲸","grey whale":"灰鲸","humpback":"座头鲸",
+  "dragonfly":"蜻蜓","damselfly":"豆娘","monarch":"帝王蝶","cabbage butterfly":"菜粉蝶",
+  "bee":"蜜蜂","ant":"蚂蚁","grasshopper":"蚱蜢","cricket":"蟋蟀","mantis":"螳螂",
+  "cicada":"蝉","ladybug":"瓢虫","spider":"蜘蛛","tarantula":"捕鸟蛛","scorpion":"蝎子",
+  "centipede":"蜈蚣","snail":"蜗牛","slug":"蛞蝓","bolete":"牛肝菌","stinkhorn":"竹荪"
+};
 
-      <section class="grid-two concise-charts">
-        <section class="panel heatmap-panel">
-          <div class="panel-title">
-            <div>
-              <h2>历史周期收益热力图</h2>
-              <span class="sub-title">1 周、1 月、1 季度、1 年、2 年、3 年收益并排展示</span>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table id="periodTable">
-              <thead>
-                <tr>
-                  <th>基金</th><th>1周</th><th>1月</th><th>1季度</th><th>1年</th><th>2年</th><th>3年</th>
-                </tr>
-              </thead>
-              <tbody id="periodRows"></tbody>
-            </table>
-          </div>
-        </section>
-      </section>
-    </details>
+/* ===== 主逻辑 ===== */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var fileInput = $("file"), drop = $("drop"), statusEl = $("status"),
+      statusText = $("statusText"), grid = $("grid"), preview = $("preview"),
+      topName = $("topName"), rows = $("rows"), warnBox = $("warnBox"), again = $("again");
 
-    <details class="extra-panel">
-      <summary>所选基金详情卡片</summary>
-      <section id="detailPanel" class="panel detail-panel"></section>
-    </details>
+  var model = null, loading = null;
+  var CDNS = [
+    "https://fastly.jsdelivr.net/npm/",
+    "https://cdn.jsdelivr.net/npm/"
+  ];
 
-    <details class="extra-panel">
-      <summary>净值归一走势</summary>
-      <section class="panel">
-        <div class="panel-title"><h2>净值归一走势</h2><span class="sub-title">QDII 净值通常滞后披露</span></div>
-        <div id="navLegend" class="legend"></div>
-        <svg id="navChart" viewBox="0 0 460 260" role="img" aria-label="净值归一走势图"></svg>
-      </section>
-    </details>
+  function setStatus(text, isErr) {
+    statusText.textContent = text;
+    statusEl.classList.add("show");
+    statusEl.classList.toggle("err", !!isErr);
+  }
+  function clearStatus() { statusEl.classList.remove("show", "err"); }
 
-    <details class="extra-panel">
-      <summary>基金明细表格</summary>
-      <section class="panel table-panel">
-        <div class="panel-title">
-          <h2>基金明细与区间指标</h2>
-          <span class="sub-title">信号仅为规则化强弱参考，不构成买卖指令</span>
-        </div>
-        <div class="table-wrap">
-          <table id="fundTable">
-            <thead>
-              <tr>
-                <th>基金</th><th>分组</th><th>最新价</th><th>今日涨跌</th><th>IOPV</th>
-                <th>最新净值</th><th>溢价率</th><th>区间涨跌</th><th>信号</th><th>RSI14</th>
-              </tr>
-            </thead>
-            <tbody id="fundRows"></tbody>
-          </table>
-        </div>
-      </section>
-    </details>
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = src; s.async = true;
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error("load failed: " + src)); };
+      document.head.appendChild(s);
+    });
+  }
 
-    <footer id="note" class="note"></footer>
-  </main>
+  async function ensureLibs() {
+    if (window.tf && window.mobilenet) return;
+    var errors = [];
+    for (var i = 0; i < CDNS.length; i++) {
+      try {
+        if (!window.tf) await loadScript(CDNS[i] + "@tensorflow/tfjs@4.20.0/dist/tf.min.js");
+        if (!window.mobilenet) await loadScript(CDNS[i] + "@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
+        if (window.tf && window.mobilenet) return;
+      } catch (e) { errors.push(e.message); }
+    }
+    throw new Error("模型库加载失败");
+  }
 
-  <script src="assets/app.js?v=21"></script>
+  async function getModel() {
+    if (model) return model;
+    if (loading) return loading;
+
+    loading = (async function () {
+      setStatus("正在加载识别模型，首次打开需要下载约 10–20 MB，请稍等……");
+      await ensureLibs();
+      model = await window.mobilenet.load({ version: 2, alpha: 1.0 });
+      setStatus("模型加载完成，可以开始识别。");
+      setTimeout(clearStatus, 1600);
+      return model;
+    })();
+
+    try { return await loading; }
+    catch (e) { loading = null; throw e; }
+  }
+
+  function pretty(name) {
+    return name.replace(/^n\d+\s+/, "").trim();
+  }
+
+  function labelOf(name) {
+    var en = pretty(name);
+    var cn = CN_MAP[en.toLowerCase()] || "";
+    return { en: en, cn: cn };
+  }
+
+  function rowHTML(item) {
+    var lab = labelOf(item.className);
+    var pct = (item.probability * 100).toFixed(1);
+    var show = lab.cn ? (lab.cn + "<i>" + lab.en + "</i>") : lab.en;
+    return '<div class="row"><div class="top"><span class="name" title="' + lab.en + '">' + show +
+           '</span><span class="pct">' + pct + '%</span></div>' +
+           '<div class="bar"><i data-w="' + pct + '"></i></div></div>';
+  }
+
+  async function classify(img) {
+    var m = await getModel();
+    setStatus("正在识别……");
+    var preds = await m.classify(img, 5);
+    clearStatus();
+
+    grid.classList.add("show");
+    preview.style.display = "block";
+
+    var top = labelOf(preds[0].className);
+    var conf = (preds[0].probability * 100).toFixed(1) + "%";
+    topName.innerHTML = (top.cn || top.en) +
+      "<small>" + (top.cn ? top.en + " · 置信度 " + conf : "置信度 " + conf) + "</small>";
+
+    warnBox.innerHTML = preds[0].probability < 0.35
+      ? '<div class="warn">置信度偏低：模型对这张图不太确定，结果仅供参考。换一张主体更清楚、背景更简单的图片通常会好很多。</div>'
+      : "";
+
+    rows.innerHTML = preds.map(rowHTML).join("");
+    requestAnimationFrame(function () {
+      Array.prototype.forEach.call(rows.querySelectorAll("i[data-w]"), function (el) {
+        el.style.width = el.getAttribute("data-w") + "%";
+      });
+    });
+  }
+
+  function handleFile(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { setStatus("请选择图片文件（JPG / PNG / WebP）。", true); return; }
+
+    var reader = new FileReader();
+    reader.onerror = function () { setStatus("图片读取失败，请换一张试试。", true); };
+    reader.onload = function (e) {
+      preview.onload = function () {
+        classify(preview).catch(function (err) {
+          console.error(err);
+          setStatus("识别失败：模型没能正常加载，请刷新页面后重试。", true);
+        });
+      };
+      preview.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  fileInput.addEventListener("change", function (e) {
+    handleFile(e.target.files && e.target.files[0]);
+    fileInput.value = "";
+  });
+
+  ["dragenter", "dragover"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    handleFile(f);
+  });
+
+  again.addEventListener("click", function () { fileInput.click(); });
+
+  (window.requestIdleCallback || function (fn) { setTimeout(fn, 800); })(function () {
+    getModel().catch(function (e) { console.warn(e.message); });
+  });
+})();
+</script>
 </body>
 </html>
