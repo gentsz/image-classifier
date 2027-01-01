@@ -336,7 +336,7 @@ var CN_MAP = {
   async function buildModel() {
     // 优先加载站点自带的模型权重，失败再回退到官方线上模型
     try {
-      return await window.mobilenet.load({ modelUrl: "model/model.json", alpha: 1.0 });
+      return await window.mobilenet.load({ version: 2, alpha: 1.0, modelUrl: "model/model.json" });
     } catch (e) {
       console.warn("本地模型加载失败，改用线上模型：", e.message);
       return await window.mobilenet.load({ version: 2, alpha: 1.0 });
