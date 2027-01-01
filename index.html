@@ -552,11 +552,21 @@ var CN_MAP = {
             var kbps = Math.round(cand.kbps);
             var outer = ("AbortController" in window) ? new AbortController() : null;
             var stalled = false, lastBytes = 0, lastTime = Date.now();
-            var loadedRef = { bytes: 0 };
+            var loadedRef = { bytes: 0 }, startTs = Date.now();
+            var isLast = (i === cands.length - 1);   // 最后一个源不许因太慢被踢掉，只能因完全卡死换
+            var MIN_KBPS = 35;
             var watchdog = setInterval(function () {
+              var now = Date.now();
               if (loadedRef.bytes === lastBytes) {
-                if (Date.now() - lastTime > 7000) { stalled = true; if (outer) { try { outer.abort(); } catch (e) {} } }
-              } else { lastBytes = loadedRef.bytes; lastTime = Date.now(); }
+                if (now - lastTime > 7000) { stalled = true; if (outer) { try { outer.abort(); } catch (e) {} } }
+              } else {
+                lastBytes = loadedRef.bytes; lastTime = now;
+                var sec = (now - startTs) / 1000;
+                var kbps = loadedRef.bytes / Math.max(sec, 0.5) / 1024;
+                if (!isLast && sec > 12 && kbps < MIN_KBPS) {
+                  stalled = true; if (outer) { try { outer.abort(); } catch (e) {} }
+                }
+              }
             }, 1000);
 
             showPrep("正在下载模型…", 0,
@@ -577,7 +587,7 @@ var CN_MAP = {
             }, outer ? outer.signal : null);
             clearInterval(watchdog);
             if (stale()) return null;
-            if (stalled) throw new Error("下载太慢，换下一个源");
+            if (stalled) throw new Error("这个源太慢，换下一个");
 
             showPrep("正在初始化模型…", 99, "已下载 " + fmtMB(bytes) + "，正在把模型编译到 CPU");
             var modelUrl = cand.src.base + wantSpec.dir + "model.json";
