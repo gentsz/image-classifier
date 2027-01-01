@@ -404,7 +404,7 @@ var CN_MAP = {
   }
 
   /* ---------- 按选定来源带进度下载权重（顺便灌进浏览器缓存，随后加载基本秒过） ---------- */
-  async function preloadWeights(cand, onProgress) {
+  async function preloadWeights(cand, onProgress, outerSignal) {
     var paths = [];
     (cand.meta.weightsManifest || []).forEach(function (g) {
       (g.paths || []).forEach(function (p) { paths.push(p); });
@@ -417,7 +417,9 @@ var CN_MAP = {
       var ok = false, lastErr = null;
       for (var attempt = 0; attempt < 3 && !ok; attempt++) {
         try {
-          var r = await fetch(cand.src.base + paths[i], { cache: "force-cache" });
+          var fetchOpt = { cache: "force-cache" };
+          if (outerSignal) fetchOpt.signal = outerSignal;
+          var r = await fetch(cand.src.base + paths[i], fetchOpt);
           if (!r.ok) throw new Error(paths[i] + " " + r.status);
           if (!r.body || !r.body.getReader) {
             var buf = await r.arrayBuffer();
@@ -471,8 +473,17 @@ var CN_MAP = {
             if (!metaResp.ok) throw new Error("model.json " + metaResp.status);
             cand.meta = await metaResp.json();
             var kbps = Math.round(cand.kbps);
+            var outer = ("AbortController" in window) ? new AbortController() : null;
+            var stalled = false, lastBytes = 0, lastTime = Date.now();
+            var watchdog = setInterval(function () {
+              if (loadedRef.bytes === lastBytes) {
+                if (Date.now() - lastTime > 6000) { stalled = true; if (outer) { try { outer.abort(); } catch (e) {} } }
+              } else { lastBytes = loadedRef.bytes; lastTime = Date.now(); }
+            }, 1000);
             showPrep("正在下载模型…", 0, "来源：" + cand.src.name + "（实测 " + kbps + " KB/s）· 首次约 14 MB，下载后会缓存");
+            var loadedRef = { bytes: 0 };
             var bytes = await preloadWeights(cand, function (loaded, total, started) {
+              loadedRef.bytes = loaded;
               var pct = Math.min(99, Math.round(loaded / total * 100));
               var sec = (Date.now() - started) / 1000;
               var speed = loaded / Math.max(sec, 0.5);
@@ -498,6 +509,7 @@ var CN_MAP = {
             prepareTask = null;
             return model;
           } catch (e) {
+            if (typeof watchdog !== "undefined") clearInterval(watchdog);
             lastErr = e;
             console.warn("来源 " + cand.src.name + " 失败，换下一个：", e.message);
           }
