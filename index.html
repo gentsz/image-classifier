@@ -333,14 +333,22 @@ var CN_MAP = {
     throw new Error("模型库加载失败");
   }
 
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
   async function buildModel() {
-    // 优先加载站点自带的模型权重，失败再回退到官方线上模型
-    try {
-      return await window.mobilenet.load({ version: 2, alpha: 1.0, modelUrl: "model/model.json" });
-    } catch (e) {
-      console.warn("本地模型加载失败，改用线上模型：", e.message);
-      return await window.mobilenet.load({ version: 2, alpha: 1.0 });
+    // 站点自带的模型权重优先；网络抖动时重试几次，实在不行再回退到官方线上模型
+    for (var i = 0; i < 3; i++) {
+      try {
+        return await window.mobilenet.load({ version: 2, alpha: 1.0, modelUrl: "model/model.json" });
+      } catch (e) {
+        console.warn("本地模型加载失败（第 " + (i + 1) + " 次）：", e.message);
+        if (i < 2) {
+          setStatus("模型文件下载中断，正在重试（" + (i + 2) + "/3）……");
+          await sleep(900);
+        }
+      }
     }
+    return await window.mobilenet.load({ version: 2, alpha: 1.0 });
   }
 
   async function getModel() {
