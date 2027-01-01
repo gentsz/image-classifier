@@ -454,18 +454,19 @@ var CN_MAP = {
 
     var total = spec.bytes, loaded = 0, started = Date.now();
     var prefix = cand.src.base + spec.dir;
+    var CONC = 5;             // 并发下载，小模型分片很多时能少走很多来回
+    var nextIdx = 0, stopped = false, firstErr = null;
 
-    for (var i = 0; i < paths.length; i++) {
-      var ok = false, lastErr = null;
-      for (var attempt = 0; attempt < 3 && !ok; attempt++) {
+    async function fetchOne(path) {
+      for (var attempt = 0; attempt < 3; attempt++) {
         try {
           var fetchOpt = { cache: "force-cache" };
           if (outerSignal) fetchOpt.signal = outerSignal;
-          var r = await fetch(prefix + paths[i], fetchOpt);
-          if (!r.ok) throw new Error(paths[i] + " " + r.status);
+          var r = await fetch(prefix + path, fetchOpt);
+          if (!r.ok) throw new Error(path + " " + r.status);
           if (!r.body || !r.body.getReader) {
             var buf = await r.arrayBuffer();
-            loaded += buf.byteLength; onProgress(loaded, total, started); ok = true; break;
+            loaded += buf.byteLength; onProgress(loaded, total, started); return;
           }
           var reader = r.body.getReader();
           while (true) {
@@ -474,10 +475,37 @@ var CN_MAP = {
             loaded += chunk.value.length;
             onProgress(loaded, total, started);
           }
-          ok = true;
-        } catch (e) { lastErr = e; await new Promise(function (r2) { setTimeout(r2, 900); }); }
+          return;
+        } catch (e) {
+          if (outerSignal && outerSignal.aborted) throw e;
+          if (attempt === 2) throw e;
+          await new Promise(function (r2) { setTimeout(r2, 700); });
+        }
       }
-      if (!ok) throw new Error("分片下载失败：" + (lastErr && lastErr.message));
+    }
+
+    async function worker() {
+      while (true) {
+        if (stopped) return;
+        var i = nextIdx++;
+        if (i >= paths.length) return;
+        try {
+          await fetchOne(paths[i]);
+        } catch (e) {
+          if (!firstErr) firstErr = e;
+          stopped = true;
+          throw e;
+        }
+      }
+    }
+
+    var workers = [];
+    for (var k = 0; k < Math.min(CONC, paths.length); k++) workers.push(worker());
+    try {
+      await Promise.all(workers);
+    } catch (e) {
+      if (outerSignal && outerSignal.aborted) throw new Error("下载被中断");
+      throw new Error("分片下载失败：" + (firstErr && firstErr.message));
     }
     return loaded;
   }
