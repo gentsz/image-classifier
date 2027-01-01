@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>看图识物 · 浏览器本地图像识别</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%B7%3C/text%3E%3C/svg%3E">
 <meta name="description" content="上传一张图片，浏览器本地运行神经网络模型，判断图片里最可能是什么。图片不上传服务器。" />
 <style>
   :root{
@@ -149,7 +150,7 @@
     <footer>
       <b>说明：</b>模型为 MobileNet（ImageNet 1000 类），擅长常见动物、食物、车辆、家具、日用品等；
       遇到专业设备、自家产品、模糊或遮挡严重的小众物品时，结果可能不准。<br />
-      类别名来自模型原始输出（英文），页面给常见类别配了中文注释。首次打开需联网加载模型文件（约 10–20 MB），之后可重复使用。
+      类别名来自模型原始输出（英文），页面给常见类别配了中文注释。模型文件随站点一起加载（约 14 MB），首次加载后浏览器会缓存，之后打开更快。
     </footer>
   </div>
 </div>
@@ -291,9 +292,14 @@ var CN_MAP = {
       topName = $("topName"), rows = $("rows"), warnBox = $("warnBox"), again = $("again");
 
   var model = null, loading = null;
-  var CDNS = [
-    "https://fastly.jsdelivr.net/npm/",
-    "https://cdn.jsdelivr.net/npm/"
+
+  // 优先用站点自带的库文件（不依赖外部 CDN），失败时再回退到公共 CDN
+  var LIB_SOURCES = [
+    { tf: "lib/tf.min.js", mn: "lib/mobilenet.min.js" },
+    { tf: "https://fastly.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js",
+      mn: "https://fastly.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js" },
+    { tf: "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js",
+      mn: "https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js" }
   ];
 
   function setStatus(text, isErr) {
@@ -315,15 +321,26 @@ var CN_MAP = {
 
   async function ensureLibs() {
     if (window.tf && window.mobilenet) return;
-    var errors = [];
-    for (var i = 0; i < CDNS.length; i++) {
+    for (var i = 0; i < LIB_SOURCES.length; i++) {
       try {
-        if (!window.tf) await loadScript(CDNS[i] + "@tensorflow/tfjs@4.20.0/dist/tf.min.js");
-        if (!window.mobilenet) await loadScript(CDNS[i] + "@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js");
+        if (!window.tf) await loadScript(LIB_SOURCES[i].tf);
+        if (!window.mobilenet) await loadScript(LIB_SOURCES[i].mn);
         if (window.tf && window.mobilenet) return;
-      } catch (e) { errors.push(e.message); }
+      } catch (e) {
+        console.warn("库加载失败，尝试下一个来源：", e.message);
+      }
     }
     throw new Error("模型库加载失败");
+  }
+
+  async function buildModel() {
+    // 优先加载站点自带的模型权重，失败再回退到官方线上模型
+    try {
+      return await window.mobilenet.load({ modelUrl: "model/model.json", alpha: 1.0 });
+    } catch (e) {
+      console.warn("本地模型加载失败，改用线上模型：", e.message);
+      return await window.mobilenet.load({ version: 2, alpha: 1.0 });
+    }
   }
 
   async function getModel() {
@@ -331,9 +348,9 @@ var CN_MAP = {
     if (loading) return loading;
 
     loading = (async function () {
-      setStatus("正在加载识别模型，首次打开需要下载约 10–20 MB，请稍等……");
+      setStatus("正在加载识别模型，首次打开需要下载约 14 MB，请稍等……");
       await ensureLibs();
-      model = await window.mobilenet.load({ version: 2, alpha: 1.0 });
+      model = await buildModel();
       setStatus("模型加载完成，可以开始识别。");
       setTimeout(clearStatus, 1600);
       return model;
@@ -349,7 +366,8 @@ var CN_MAP = {
 
   function labelOf(name) {
     var en = pretty(name);
-    var cn = CN_MAP[en.toLowerCase()] || "";
+    var key = en.split(",")[0].trim().toLowerCase();
+    var cn = CN_MAP[key] || CN_MAP[en.toLowerCase()] || "";
     return { en: en, cn: cn };
   }
 
@@ -376,8 +394,8 @@ var CN_MAP = {
     topName.innerHTML = (top.cn || top.en) +
       "<small>" + (top.cn ? top.en + " · 置信度 " + conf : "置信度 " + conf) + "</small>";
 
-    warnBox.innerHTML = preds[0].probability < 0.35
-      ? '<div class="warn">置信度偏低：模型对这张图不太确定，结果仅供参考。换一张主体更清楚、背景更简单的图片通常会好很多。</div>'
+    warnBox.innerHTML = preds[0].probability < 0.2
+      ? '<div class="warn">模型对这张图不太确定，前几名概率比较接近。结果仅供参考，换一张主体更清楚、背景更简单的图片通常会好很多。</div>'
       : "";
 
     rows.innerHTML = preds.map(rowHTML).join("");
