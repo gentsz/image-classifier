@@ -31,6 +31,17 @@
     padding:24px;box-shadow:0 18px 44px rgba(22,32,46,.07)}
 
   /* 模型准备进度 */
+  .modes{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+  .modes .ml{font-size:13px;color:#7b879f;font-weight:600}
+  .mo{appearance:none;border:1px solid #dbe3f7;background:#f7f9ff;color:#3a4a68;
+    font:600 13.5px/1 inherit;padding:10px 14px;border-radius:12px;cursor:pointer;
+    display:flex;flex-direction:column;gap:3px;align-items:flex-start;transition:.15s}
+  .mo i{font-style:normal;font-weight:400;font-size:11.5px;color:#8794ac}
+  .mo:hover{border-color:#b9c8ee}
+  .mo.on{background:linear-gradient(135deg,#3b6ef6,#7b5cf0);color:#fff;border-color:transparent;
+    box-shadow:0 6px 16px rgba(59,110,246,.28)}
+  .mo.on i{color:rgba(255,255,255,.85)}
+  .mo:disabled{opacity:.6;cursor:default}
   .prep{display:none;margin-bottom:18px;padding:14px 16px;border-radius:14px;
     background:#f7f9ff;border:1px solid #dbe6ff}
   .prep.show{display:block}
@@ -110,6 +121,12 @@
   </header>
 
   <div class="card">
+    <div class="modes" id="modes">
+      <span class="ml">识别模式</span>
+      <button class="mo" id="moFast" type="button" data-mode="fast">快速模式<i>约 1.9 MB · 秒开</i></button>
+      <button class="mo" id="moAcc" type="button" data-mode="accurate">精确模式<i>约 14 MB · 更准</i></button>
+    </div>
+
     <div class="prep" id="prep">
       <div class="prep-top">
         <span class="prep-label" id="prepLabel">正在准备识别模型…</span>
@@ -144,7 +161,7 @@
     </div>
 
     <footer>
-      <b>说明：</b>模型为 MobileNet（ImageNet 1000 类），擅长常见动物、食物、车辆、家具、日用品等；专业设备、自家产品、模糊或遮挡严重的物品可能不准。类别名来自模型原始输出（英文），常见类别配了中文注释。
+      <b>说明：</b>模型为 MobileNet（ImageNet 1000 类），擅长常见动物、食物、车辆、家具、日用品等；专业设备、自家产品、模糊或遮挡严重的物品可能不准。类别名来自模型原始输出（英文），常见类别配了中文注释。<br /><b>模式：</b>快速模式用 MobileNet v1（0.25 宽，约 1.9 MB），下载快、识别快，精度略低；精确模式用 MobileNet v2（1.0 宽，约 14 MB），判断更准，首次下载更久。
     </footer>
   </div>
 </div>
@@ -288,24 +305,36 @@ var CN_MAP = {
       preview = $("preview"), topName = $("topName"), rows = $("rows"),
       warnBox = $("warnBox"), again = $("again");
 
-  // 权重总量（4 个分片之和），用于进度估算
-  var MODEL_BYTES = 14504964;
+  // 两种模型：fast 小模型约 1.9 MB，accurate 大模型约 14 MB
+  var SPECS = {
+    fast: {
+      name: "快速模式", type: "layers", version: 1, alpha: 0.25, dir: "model_small/",
+      bytes: 1956310, label: "约 1.9 MB"
+    },
+    accurate: {
+      name: "精确模式", type: "graph", version: 2, alpha: 1.0, dir: "model/",
+      bytes: 14504964, label: "约 14 MB"
+    }
+  };
 
-  // 模型下载源：优先国内访问更快的 CDN 镜像，最后回退到本站（GitHub Pages）
-  var MODEL_SOURCES = [
-    { name: "jsDelivr 主节点", base: "https://cdn.jsdelivr.net/gh/gentsz/image-classifier@main/model/" },
-    { name: "jsDelivr 备用节点", base: "https://fastly.jsdelivr.net/gh/gentsz/image-classifier@main/model/" },
-    { name: "jsDelivr Gcore 节点", base: "https://gcore.jsdelivr.net/gh/gentsz/image-classifier@main/model/" },
-    { name: "本站直连", base: "model/" }
+  // 下载源：优先国内访问更快的 CDN 镜像，最后回退到本站（GitHub Pages）
+  var MIRRORS = [
+    { name: "jsDelivr 主节点", base: "https://cdn.jsdelivr.net/gh/gentsz/image-classifier@main/" },
+    { name: "jsDelivr 备用节点", base: "https://fastly.jsdelivr.net/gh/gentsz/image-classifier@main/" },
+    { name: "jsDelivr Gcore 节点", base: "https://gcore.jsdelivr.net/gh/gentsz/image-classifier@main/" },
+    { name: "本站直连", base: "" }
   ];
 
   var LIB_SOURCES = [
-    { tf: "lib/tf.min.js", mn: "lib/mobilenet.min.js" },
+    { tf: "lib/tf.min.js", mn: "lib/mobilenet.min.js", labels: "lib/imagenet-labels.js" },
     { tf: "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js",
-      mn: "https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js" }
+      mn: "https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js",
+      labels: "https://cdn.jsdelivr.net/gh/gentsz/image-classifier@main/lib/imagenet-labels.js" }
   ];
 
-  var model = null, prepareTask = null;
+  var model = null, modelMode = null, prepareTask = null, prepareMode = null;
+  var mode = "fast";
+  try { var saved = localStorage.getItem("ic-mode"); if (SPECS[saved]) mode = saved; } catch (e) {}
 
   /* ---------- 提示条 ---------- */
   function setStatus(text, isErr) {
@@ -338,43 +367,59 @@ var CN_MAP = {
       document.head.appendChild(s);
     });
   }
-  async function ensureLibs() {
-    if (window.tf && window.mobilenet) return;
+  async function ensureLibs(needLabels) {
     for (var i = 0; i < LIB_SOURCES.length; i++) {
       try {
         if (!window.tf) await loadScript(LIB_SOURCES[i].tf);
         if (!window.mobilenet) await loadScript(LIB_SOURCES[i].mn);
-        if (window.tf && window.mobilenet) return;
+        if (needLabels && !window.IMAGENET_LABELS) await loadScript(LIB_SOURCES[i].labels);
+        if (window.tf && window.mobilenet && (!needLabels || window.IMAGENET_LABELS)) return;
       } catch (e) { /* 换下一个来源 */ }
     }
     throw new Error("模型库加载失败");
   }
 
-  /* ---------- 实测各源真实下载速度（试跑 160KB 分片），按速度从快到慢排序 ---------- */
-  function measureSpeed(src) {
+  /* ---------- 快速模式：直接用 tf.loadLayersModel 跑 MobileNet v1（自带 softmax） ---------- */
+  function makeLayersClassifier(net, labels) {
+    return {
+      classify: async function (img, k) {
+        var t = window.tf.browser.fromPixels(img).toFloat();
+        var r = window.tf.image.resizeBilinear(t, [224, 224], true);
+        var x = r.div(127.5).sub(1).expandDims(0);
+        var out = net.predict(x);
+        var probs = await out.data();
+        window.tf.dispose([t, r, x, out]);
+        var idx = [];
+        for (var i = 0; i < probs.length; i++) idx.push(i);
+        idx.sort(function (a, b) { return probs[b] - probs[a]; });
+        return idx.slice(0, k || 5).map(function (i) {
+          return { className: labels[i] || ("class " + i), probability: probs[i] };
+        });
+      },
+      dispose: function () { try { net.dispose(); } catch (e) {} }
+    };
+  }
+
+  /* ---------- 实测各源真实下载速度（拉 model.json 计时），按速度从快到慢排序 ---------- */
+  function measureSpeed(spec, src) {
     return new Promise(function (resolve) {
-      var t0 = performance.now(), got = 0, LIMIT = 163840, done = false;
+      var t0 = performance.now(), got = 0, done = false;
       var ctrl = ("AbortController" in window) ? new AbortController() : null;
-      var opt = { cache: "no-store", headers: { Range: "bytes=0-163839" } };
+      var opt = { cache: "no-store" };
       if (ctrl) opt.signal = ctrl.signal;
 
       function finish() {
         if (done) return;
         done = true;
         var sec = Math.max((performance.now() - t0) / 1000, 0.05);
-        resolve(got > 8192 ? { src: src, kbps: got / sec / 1024 } : null);
+        resolve(got > 1024 ? { src: src, kbps: got / sec / 1024 } : null);
       }
-      var timer = setTimeout(function () {
-        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
-        finish();
-      }, 5000);
+      var timer = setTimeout(function () { if (ctrl) { try { ctrl.abort(); } catch (e) {} } finish(); }, 6000);
 
-      fetch(src.base + "group1-shard1of4", opt).then(function (r) {
+      fetch(src.base + spec.dir + "model.json", opt).then(function (r) {
         if (!r.ok) throw new Error(r.status);
         if (!r.body || !r.body.getReader) {
-          return r.arrayBuffer().then(function (b) {
-            got = b.byteLength; clearTimeout(timer); finish();
-          });
+          return r.arrayBuffer().then(function (b) { got = b.byteLength; clearTimeout(timer); finish(); });
         }
         var reader = r.body.getReader();
         function pump() {
@@ -382,11 +427,6 @@ var CN_MAP = {
             if (done) return;
             if (c.done) { clearTimeout(timer); finish(); return; }
             got += c.value.length;
-            if (got >= LIMIT) {
-              clearTimeout(timer);
-              try { reader.cancel(); } catch (e) {}
-              finish(); return;
-            }
             return pump();
           });
         }
@@ -395,23 +435,25 @@ var CN_MAP = {
     });
   }
 
-  function pickSources() {
-    return Promise.all(MODEL_SOURCES.map(measureSpeed)).then(function (list) {
-      var ok = list.filter(Boolean);
-      ok.sort(function (a, b) { return b.kbps - a.kbps; });
-      return ok;
-    });
+  function pickSources(spec) {
+    return Promise.all(MIRRORS.map(function (m) { return measureSpeed(spec, m); }))
+      .then(function (list) {
+        var ok = list.filter(Boolean);
+        ok.sort(function (a, b) { return b.kbps - a.kbps; });
+        return ok;
+      });
   }
 
   /* ---------- 按选定来源带进度下载权重（顺便灌进浏览器缓存，随后加载基本秒过） ---------- */
-  async function preloadWeights(cand, onProgress, outerSignal) {
+  async function preloadWeights(spec, cand, onProgress, outerSignal) {
     var paths = [];
     (cand.meta.weightsManifest || []).forEach(function (g) {
       (g.paths || []).forEach(function (p) { paths.push(p); });
     });
     if (!paths.length) throw new Error("权重清单为空");
 
-    var total = MODEL_BYTES, loaded = 0, started = Date.now();
+    var total = spec.bytes, loaded = 0, started = Date.now();
+    var prefix = cand.src.base + spec.dir;
 
     for (var i = 0; i < paths.length; i++) {
       var ok = false, lastErr = null;
@@ -419,7 +461,7 @@ var CN_MAP = {
         try {
           var fetchOpt = { cache: "force-cache" };
           if (outerSignal) fetchOpt.signal = outerSignal;
-          var r = await fetch(cand.src.base + paths[i], fetchOpt);
+          var r = await fetch(prefix + paths[i], fetchOpt);
           if (!r.ok) throw new Error(paths[i] + " " + r.status);
           if (!r.body || !r.body.getReader) {
             var buf = await r.arrayBuffer();
@@ -451,63 +493,85 @@ var CN_MAP = {
     } catch (e) { /* 预热失败不影响使用 */ }
   }
 
-  /* ---------- 准备模型（自动选最快源、带进度、可重试） ---------- */
-  function prepare() {
-    if (model) return Promise.resolve(model);
-    if (prepareTask) return prepareTask;
+  /* ---------- 准备模型（按模式 + 自动选最快源 + 进度 + 可重试） ---------- */
+  function prepare(force) {
+    var spec = SPECS[mode];
+    if (!force && model && modelMode === mode) return Promise.resolve(model);
+    if (!force && prepareTask && prepareMode === mode) return prepareTask;
 
+    prepareMode = mode;
     prepareTask = (async function () {
+      var wantMode = mode, wantSpec = SPECS[mode];
       var lastErr = null;
+      var stale = function () { return mode !== wantMode; };
       try {
         showPrep("正在加载识别引擎…", null, "正在获取 TensorFlow.js 运行库");
-        await ensureLibs();
+        await ensureLibs(wantSpec.type === "layers");
 
-        showPrep("正在实测哪个节点下载最快…", null, "几个镜像各试下 160KB，谁快用谁（最多 5 秒）");
-        var cands = await pickSources();
+        showPrep("正在实测哪个节点下载最快…", null,
+          wantSpec.name + " · " + wantSpec.label + "，几个镜像各试一下，谁快用谁（最多 6 秒）");
+        var cands = await pickSources(wantSpec);
         if (!cands.length) throw new Error("所有下载源都连不上");
 
         for (var i = 0; i < cands.length; i++) {
           var cand = cands[i];
+          if (stale()) return null;
           try {
-            var metaResp = await fetch(cand.src.base + "model.json", { cache: "force-cache" });
+            var metaResp = await fetch(cand.src.base + wantSpec.dir + "model.json", { cache: "force-cache" });
             if (!metaResp.ok) throw new Error("model.json " + metaResp.status);
             cand.meta = await metaResp.json();
+
             var kbps = Math.round(cand.kbps);
             var outer = ("AbortController" in window) ? new AbortController() : null;
             var stalled = false, lastBytes = 0, lastTime = Date.now();
+            var loadedRef = { bytes: 0 };
             var watchdog = setInterval(function () {
               if (loadedRef.bytes === lastBytes) {
-                if (Date.now() - lastTime > 6000) { stalled = true; if (outer) { try { outer.abort(); } catch (e) {} } }
+                if (Date.now() - lastTime > 7000) { stalled = true; if (outer) { try { outer.abort(); } catch (e) {} } }
               } else { lastBytes = loadedRef.bytes; lastTime = Date.now(); }
             }, 1000);
-            showPrep("正在下载模型…", 0, "来源：" + cand.src.name + "（实测 " + kbps + " KB/s）· 首次约 14 MB，下载后会缓存");
-            var loadedRef = { bytes: 0 };
-            var bytes = await preloadWeights(cand, function (loaded, total, started) {
+
+            showPrep("正在下载模型…", 0,
+              wantSpec.name + " · 来源：" + cand.src.name + "（实测 " + kbps + " KB/s）· 共 " + wantSpec.label + "，下载后浏览器会缓存");
+
+            var bytes = await preloadWeights(wantSpec, cand, function (loaded, total, started) {
               loadedRef.bytes = loaded;
               var pct = Math.min(99, Math.round(loaded / total * 100));
               var sec = (Date.now() - started) / 1000;
               var speed = loaded / Math.max(sec, 0.5);
               var left = Math.max(0, (total - loaded) / Math.max(speed, 1));
-              var eta = loaded > 200000
+              var eta = loaded > 60000
                 ? " · 约 " + Math.round(speed / 1024) + " KB/s · 预计还需 "
                   + (left > 90 ? Math.ceil(left / 60) + " 分钟" : Math.ceil(left) + " 秒")
                 : "";
-              showPrep("正在从" + cand.src.name + "下载 " + fmtMB(loaded) + " / " + fmtMB(total),
+              showPrep("[" + wantSpec.name + "] 正在从" + cand.src.name + "下载 " + fmtMB(loaded) + " / " + fmtMB(total),
                 pct, pct + "% · 已下载 " + fmtMB(loaded) + " / " + fmtMB(total) + eta);
-            });
+            }, outer ? outer.signal : null);
+            clearInterval(watchdog);
+            if (stale()) return null;
+            if (stalled) throw new Error("下载太慢，换下一个源");
 
-            showPrep("正在初始化模型…", 99, "已下载 " + fmtMB(bytes) + "，正在解包并编译到显卡/CPU");
-            model = await window.mobilenet.load({
-              version: 2, alpha: 1.0, modelUrl: cand.src.base + "model.json"
-            });
+            showPrep("正在初始化模型…", 99, "已下载 " + fmtMB(bytes) + "，正在把模型编译到 CPU");
+            var modelUrl = cand.src.base + wantSpec.dir + "model.json";
+            var m;
+            if (wantSpec.type === "layers") {
+              var net = await window.tf.loadLayersModel(modelUrl);
+              m = makeLayersClassifier(net, window.IMAGENET_LABELS || []);
+            } else {
+              m = await window.mobilenet.load({
+                version: wantSpec.version, alpha: wantSpec.alpha, modelUrl: modelUrl
+              });
+            }
+            if (stale()) return null;
 
             showPrep("正在预热…", 99, "马上就好");
-            await warmUp(model);
+            await warmUp(m);
 
+            model = m; modelMode = wantMode;
             hidePrep();
-            dropHint.textContent = "模型已就绪（来源：" + cand.src.name + "），选一张图片试试";
+            dropHint.textContent = wantSpec.name + "已就绪（来源：" + cand.src.name + "），选一张图片试试";
             prepareTask = null;
-            return model;
+            return m;
           } catch (e) {
             if (typeof watchdog !== "undefined") clearInterval(watchdog);
             lastErr = e;
@@ -516,6 +580,7 @@ var CN_MAP = {
         }
         throw lastErr || new Error("模型加载失败");
       } catch (e) {
+        if (stale()) return null;
         console.error(e);
         showPrep("模型加载失败", 0, "网络不太稳定，或几个镜像都连不上。点下面按钮重试（已下载的部分会被浏览器复用）。", true);
         prepareTask = null;
@@ -526,7 +591,34 @@ var CN_MAP = {
     return prepareTask;
   }
 
-  retryBtn.addEventListener("click", function () { hidePrep(); prepare().catch(function () {}); });
+  retryBtn.addEventListener("click", function () { hidePrep(); prepare(true).catch(function () {}); });
+
+  /* ---------- 快慢模式切换 ---------- */
+  var moFast = $("moFast"), moAcc = $("moAcc"), lastFile = null;
+
+  function syncModeUI() {
+    moFast.classList.toggle("on", mode === "fast");
+    moAcc.classList.toggle("on", mode === "accurate");
+  }
+
+  function setMode(m) {
+    if (!SPECS[m] || m === mode) return;
+    mode = m;
+    try { localStorage.setItem("ic-mode", m); } catch (e) {}
+    if (model && model.dispose) { try { model.dispose(); } catch (e) {} }
+    model = null; modelMode = null; prepareTask = null; prepareMode = null;
+    syncModeUI();
+    dropHint.textContent = SPECS[m].name + " · " + SPECS[m].label + "，正在准备…";
+    if (lastFile) { setStatus("已切换到" + SPECS[m].name + "，模型准备好后会自动重新识别当前图片。"); }
+    prepare(true).then(function (mm) {
+      if (!mm) return;
+      if (lastFile) { clearStatus(); handleFile(lastFile); }
+    }).catch(function () {});
+  }
+
+  moFast.addEventListener("click", function () { setMode("fast"); });
+  moAcc.addEventListener("click", function () { setMode("accurate"); });
+  syncModeUI();
 
   /* ---------- 识别 ---------- */
   function pretty(name) { return name.replace(/^n\d+\s+/, "").trim(); }
@@ -609,6 +701,7 @@ var CN_MAP = {
     if (!file) return;
     if (!/^image\//.test(file.type)) { setStatus("请选择图片文件（JPG / PNG / WebP）。", true); return; }
     clearStatus();
+    lastFile = file;
 
     var reader = new FileReader();
     reader.onerror = function () { setStatus("图片读取失败，请换一张试试。", true); };
@@ -638,6 +731,7 @@ var CN_MAP = {
   again.addEventListener("click", function () { fileInput.click(); });
 
   // 打开页面就开始准备模型
+  dropHint.textContent = SPECS[mode].name + " · " + SPECS[mode].label + "，正在准备…";
   prepare().catch(function () {});
 })();
 </script>
